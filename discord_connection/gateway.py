@@ -1,6 +1,8 @@
 import base64
+import contextlib
 import gc
 import http.client
+import json
 import random
 import socket
 import ssl
@@ -12,7 +14,6 @@ import urllib
 import urllib.parse
 import zlib
 from threading import Lock
-import json
 
 import socks
 import websocket
@@ -267,7 +268,7 @@ class Gateway:
                 if status not in (1000, 1001):
                     print(f"Gateway status code: {status}, reason: {reason}")
                 if status == 4004:
-                    self.auth_failed = True   
+                    self.auth_failed = True
                     self.run = False
                 self.resumable = status in (4000, 4009)
                 break
@@ -395,10 +396,9 @@ class Gateway:
                 self.resumable = True
                 break
 
-            elif opcode == 9:
-                if response["d"]:
-                    print("Session invalidated, reconnecting")
-                    break
+            elif opcode == 9 and response["d"]:
+                print("Session invalidated, reconnecting")
+                break
 
         with self.state_lock:
             self.state = 0
@@ -593,10 +593,8 @@ class Gateway:
             # that could ever trigger another reconnect attempt.
             print(f"Reconnect attempt failed: {e}")
             if self.ws:
-                try:
+                with contextlib.suppress(Exception):
                     self.ws.close()
-                except Exception:
-                    pass
             with self.state_lock:
                 self.state = 0
             time.sleep(2)
@@ -645,8 +643,7 @@ class Gateway:
             if custom_status_emoji:
                 all_activities[0]["emoji"] = custom_status_emoji
         if activities:
-            for activity in activities:
-                all_activities.append(activity)
+            all_activities.extend(activities)
         print(f"Updating presence: status={status}, activities={activities}, afk={afk}")
 
         payload = {

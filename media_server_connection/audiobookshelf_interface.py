@@ -1,15 +1,29 @@
 import os
-import requests
 import time
+from collections import deque
+
+import requests
 
 from cache_handler import (
     get_cover_cache_key,
     get_poster_cache_key,
-    save_cover_cache,
     set_cover_cache_key,
     set_poster_cache_key,
 )
+
 from .media_links import media_link, media_links
+from .media_server_interface import POLL_INTERVAL
+
+# clients only save their position every so often, and how often depends on the
+# client and its network (AFinity: 15s on wifi, 60s on mobile data; Absorb: 20s/60s).
+# so the pause timeout is learned from the gaps between position changes we observe.
+SYNC_GAPS_TO_KEEP = 4
+# assumed gap until one has been observed; generous so a session that starts on
+# mobile data doesn't flicker
+INITIAL_SYNC_GAP = 75
+PAUSE_TIMEOUT_SLACK = 5
+# recent syncs used to line the server's clock up with ours, see sync_times()
+CLOCK_SAMPLES = 20
 
 USE_CHAPTER_TITLE = os.getenv("USE_CHAPTER_TITLE", "False").lower() == "true"
 DEFAULT_AUDIOBOOKSHELF_SERVER_NAME = os.getenv(
@@ -26,7 +40,83 @@ class ABS_Server:
             "last_api_time": 0,
             "last_position": None,
             "is_playing": False,
+            # when the sync with the last position change happened, on our clock
+            "last_change_time": 0,
+            "last_change_position": None,
+            # the same sync on the server's clock (updatedAt), None if unknown
+            "last_change_server_time": None,
         }
+        # recent gaps between syncs that changed the position during playback
+        self.sync_gaps = deque(maxlen=SYNC_GAPS_TO_KEEP)
+        # recent values of now - updatedAt, see sync_times()
+        self.clock_lags = deque(maxlen=CLOCK_SAMPLES)
+
+    def pause_timeout(self):
+        # a sync can land just after a poll, so we may see it up to a poll interval late
+        expected_gap = max(self.sync_gaps) if self.sync_gaps else INITIAL_SYNC_GAP
+        return expected_gap + POLL_INTERVAL + PAUSE_TIMEOUT_SLACK
+
+    def sync_times(self, session, now):
+        """When the session's latest sync happened: (on our clock, on the server's clock).
+
+        now - updatedAt is how long ago the sync was, minus however far the server's
+        clock is ahead of ours. Its smallest recent value is that offset plus the
+        shortest delay we've seen between a sync and our poll, so correcting by it can
+        only make a sync look more recent: a wrong clock on either machine can delay
+        pause detection a little, but never drops presence while still playing.
+        """
+        updated_at = session.get("updatedAt")
+        prev_server_time = self.abs_state["last_change_server_time"]
+        if not updated_at or (
+            prev_server_time is not None and updated_at / 1000 <= prev_server_time
+        ):
+            # no usable timestamp, so all we know is that it synced by now
+            return now, None
+        server_time = updated_at / 1000
+        self.clock_lags.append(now - server_time)
+        return server_time + min(self.clock_lags), server_time
+
+    def record_sync_gap(self, sync_time, server_time, current_time):
+        prev_position = self.abs_state["last_change_position"]
+        if prev_position is None:
+            return
+        prev_server_time = self.abs_state["last_change_server_time"]
+        if server_time is not None and prev_server_time is not None:
+            # both on the server's clock, so exact whatever the clocks say
+            gap = server_time - prev_server_time
+        else:
+            gap = sync_time - self.abs_state["last_change_time"]
+        advance = current_time - prev_position
+        # only learn from gaps where it kept playing the whole time, which leaves out
+        # pauses and seeks (the range allows playback speeds from about 0.5x to 4x)
+        if 0.5 * gap <= advance <= 4 * gap:
+            self.sync_gaps.append(gap)
+            print(
+                f"[ABS] Position synced after {gap:.0f}s, pause timeout now {self.pause_timeout():.0f}s"
+            )
+
+    def resume_recent_session(self, session, now, current_time):
+        """On the first poll, treat a session synced within the pause timeout as playing.
+
+        Without this, presence only shows up after the client's next sync. A session
+        paused just before the restart shows until updatedAt + timeout, the same as
+        when running continuously. updatedAt is epoch milliseconds (UTC).
+        """
+        updated_at = session.get("updatedAt")
+        if not updated_at:
+            return False
+        server_time = updated_at / 1000
+        # one sample isn't enough to line the clocks up, so assume they agree; min() keeps
+        # a server clock that runs ahead from putting the sync in the future
+        synced_at = min(server_time, now)
+        if now - synced_at > self.pause_timeout():
+            return False
+        self.clock_lags.append(now - server_time)
+        self.abs_state["last_change_time"] = synced_at
+        self.abs_state["last_change_position"] = current_time
+        self.abs_state["last_change_server_time"] = server_time
+        print(f"[ABS] Session synced {now - synced_at:.0f}s ago, picking it up")
+        return True
 
     def fetch_data(self):
         session = None
@@ -51,26 +141,51 @@ class ABS_Server:
             if self.abs_state["last_position"] is None:
                 self.abs_state["last_position"] = current_time
                 self.abs_state["last_api_time"] = now
-                self.abs_state["is_playing"] = False
+                self.abs_state["is_playing"] = self.resume_recent_session(
+                    session, now, current_time
+                )
 
             last_time = self.abs_state["last_position"]
-            last_api_time = self.abs_state["last_api_time"]
-            elapsed = now - last_api_time
 
-            if elapsed >= 10 and abs(current_time - last_time) < 1.0:
-                self.abs_state["is_playing"] = False
-                self.abs_state["last_position"] = current_time
-                self.abs_state["last_api_time"] = now
-                return None
+            # logic for which client icon to show
+            device_info = session.get("deviceInfo", {})
+            client = device_info.get("clientName")
+            if not client:
+                client = device_info.get("deviceName", "Unknown")
+                print(f"[DEBUG] Client name fallback to DeviceName: {client}")
+            match client:
+                case "AFinity":
+                    icon = "https://raw.githubusercontent.com/MakD/AFinity/refs/heads/master/screenshots/Logo/ic_launcher_round_mdpi.webp"
+                case "Absorb":
+                    icon = "https://raw.githubusercontent.com/pounat/absorb/refs/heads/main/assets/icon/app_icon.png"
+                case _:
+                    icon = "https://raw.githubusercontent.com/advplyr/audiobookshelf/refs/heads/master/client/static/Logo.png"
 
-            elif abs(current_time - last_time) >= 1.0:
+            if abs(current_time - last_time) >= 1.0:
+                sync_time, server_time = self.sync_times(session, now)
+                self.record_sync_gap(sync_time, server_time, current_time)
                 self.abs_state["is_playing"] = True
+                self.abs_state["last_change_time"] = sync_time
+                self.abs_state["last_change_position"] = current_time
+                self.abs_state["last_change_server_time"] = server_time
+            elif (
+                self.abs_state["is_playing"]
+                and now - self.abs_state["last_change_time"] > self.pause_timeout()
+            ):
+                self.abs_state["is_playing"] = False
+                # the network may be different when playback resumes, so start generous again
+                self.sync_gaps.clear()
 
             self.abs_state["last_position"] = current_time
             self.abs_state["last_api_time"] = now
 
             if not self.abs_state["is_playing"]:
                 return None
+
+            # the client only saves its position every so often, so estimate where it is now
+            current_time = self.abs_state["last_change_position"] + (
+                now - self.abs_state["last_change_time"]
+            )
 
             meta = session.get("mediaMetadata", {})
             display_title = session.get("displayTitle", "Unknown")
@@ -111,7 +226,9 @@ class ABS_Server:
                 if season and episode_num:
                     line1 = f"{line1} (S{season}:E{episode_num})"
 
-                links = media_links(media_link("apple_podcasts", item_metadata.get("itunesId")))
+                links = media_links(
+                    media_link("apple_podcasts", item_metadata.get("itunesId"))
+                )
             else:
                 line1 = self.get_chapter_name(item_details, current_time)
                 if not line1:
@@ -120,7 +237,10 @@ class ABS_Server:
 
                 links = media_links(
                     media_link("audible", str(item_metadata.get("asin") or "").upper()),
-                    media_link("openlibrary", str(item_metadata.get("isbn") or "").replace("-", "")),
+                    media_link(
+                        "openlibrary",
+                        str(item_metadata.get("isbn") or "").replace("-", ""),
+                    ),
                 )
 
             cover = self.get_abs_cover(item_id)
@@ -171,17 +291,7 @@ class ABS_Server:
                 if DEFAULT_AUDIOBOOKSHELF_SERVER_NAME
                 else ""
             )
-            # logic for which client icon to show
-            device_info = session.get("deviceInfo", {})
-            client = device_info.get("clientName")
-            if not client:
-                client = device_info.get("deviceName", "Unknown")
-                print(f"[DEBUG] Client name fallback to DeviceName: {client}")
-            match client:
-                case "AFinity":
-                    icon = "https://raw.githubusercontent.com/MakD/AFinity/refs/heads/master/screenshots/Logo/ic_launcher_round_mdpi.webp"
-                case _:
-                    icon = "https://raw.githubusercontent.com/advplyr/audiobookshelf/refs/heads/master/client/static/Logo.png"
+
             print(
                 f"[ABS] timestamps for {display_title} - start: {start_ts}, end: {end_ts}"
             )
@@ -265,9 +375,8 @@ class ABS_Server:
                 )
                 set_poster_cache_key(cache_key, img)
                 return img
-        except:
+        except Exception as e:
             print(
-                f"[iTunes Cover] Failed to fetch cover for {title} by {author}, using fallback icon"
+                f"[iTunes Cover] Failed to fetch cover for {title} by {author}, using fallback icon: {e}"
             )
-            pass
         return "https://cdn-icons-png.flaticon.com/512/6135/6135126.png"

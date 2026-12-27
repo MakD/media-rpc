@@ -1,17 +1,35 @@
 import re
 
-MBID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+MBID_PATTERN = (
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
 
 # public pages that can be linked in the rich presence: (button label, url template, id pattern)
 # ids come from user editable server metadata, so only ids matching the pattern are used
 LINK_SITES = {
     "imdb": ("IMDb", "https://www.imdb.com/title/{}/", r"tt\d{1,10}"),
     "tmdb_movie": ("TMDB", "https://www.themoviedb.org/movie/{}", r"\d{1,10}"),
-    "musicbrainz_release": ("MusicBrainz", "https://musicbrainz.org/release/{}", MBID_PATTERN),
-    "musicbrainz_recording": ("MusicBrainz", "https://musicbrainz.org/recording/{}", MBID_PATTERN),
+    "musicbrainz_release": (
+        "MusicBrainz",
+        "https://musicbrainz.org/release/{}",
+        MBID_PATTERN,
+    ),
+    "musicbrainz_recording": (
+        "MusicBrainz",
+        "https://musicbrainz.org/recording/{}",
+        MBID_PATTERN,
+    ),
     "audible": ("Audible", "https://www.audible.com/pd/{}", r"[A-Z0-9]{10}"),
-    "openlibrary": ("Open Library", "https://openlibrary.org/isbn/{}", r"\d{9}[\dX]|\d{13}"),
-    "apple_podcasts": ("Apple Podcasts", "https://podcasts.apple.com/podcast/id{}", r"\d{1,12}"),
+    "openlibrary": (
+        "Open Library",
+        "https://openlibrary.org/isbn/{}",
+        r"\d{9}[\dX]|\d{13}",
+    ),
+    "apple_podcasts": (
+        "Apple Podcasts",
+        "https://podcasts.apple.com/podcast/id{}",
+        r"\d{1,12}",
+    ),
 }
 
 

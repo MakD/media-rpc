@@ -5,8 +5,8 @@ import time
 import requests
 
 from cache_handler import get_poster_cache_key, set_poster_cache_key
-from .media_links import media_link, media_links
 
+from .media_links import media_link, media_links
 
 NAVIDROME_ICON = (
     "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/navidrome.png"
@@ -17,6 +17,7 @@ DEFAULT_NAVIDROME_SERVER_NAME = os.getenv(
 
 _cover_retry_at = {}  # album_id -> time.time() after which we try again
 COVER_RETRY_SECONDS = 30 * 60
+
 
 class NavidromeServer:
     def __init__(self, server_url, username, password, salt):
@@ -90,7 +91,11 @@ class NavidromeServer:
                         "cover": url,
                         "name": title + " • " + artist,
                         "client_image": NAVIDROME_ICON,  # TODO: this should be a client icon, but I'm not done yet. based on playerName
-                        "links": media_links(media_link("musicbrainz_recording", entry.get("musicBrainzId"))),
+                        "links": media_links(
+                            media_link(
+                                "musicbrainz_recording", entry.get("musicBrainzId")
+                            )
+                        ),
                     }
                 return None
             else:
@@ -101,8 +106,6 @@ class NavidromeServer:
         except Exception as e:
             print(f"[Navidrome] Failed to fetch data: {type(e).__name__}")
             return None
-
-   
 
     def get_cover_url(self, album_id):
         """
@@ -139,7 +142,7 @@ class NavidromeServer:
                 _cover_retry_at.pop(album_id, None)
                 return url
             print(f"[Navidrome Cover] No public cover found for album {album_id}")
-            
+
         except Exception as e:
             # the request url contains the credentials, so only log the error type
             print(

@@ -1,25 +1,30 @@
-import json
 import os
 import time
+
 import requests
 
-from cache_handler import get_library_cache_key, get_poster_cache_key, save_library_cache, set_library_cache_key, set_poster_cache_key
+from cache_handler import (
+    get_library_cache_key,
+    get_poster_cache_key,
+    set_library_cache_key,
+    set_poster_cache_key,
+)
+
 from .media_links import media_link, media_links
-
-
 
 DEFAULT_JELLYFIN_SERVER_NAME = os.getenv("DEFAULT_JELLYFIN_SERVER_NAME", default="")
 GET_SHOW_YEAR = os.getenv("GET_SHOW_YEAR", default="False").lower() == "true"
 USE_SERIES_IMAGE = os.getenv("USE_SERIES_IMAGE", default="False").lower() == "true"
 USE_TMDB_IMAGE = os.getenv("USE_TMDB_IMAGE", default="False").lower() == "true"
-FORCE_SHOW_EPISODE_INDEX = os.getenv("FORCE_SHOW_EPISODE_INDEX", default="false").lower() == "true"
+FORCE_SHOW_EPISODE_INDEX = (
+    os.getenv("FORCE_SHOW_EPISODE_INDEX", default="false").lower() == "true"
+)
 SHOW_TITLE_IN_TOP = os.getenv("SHOW_TITLE_IN_TOP", default="false").lower() == "true"
 
 show_to_year = {}
 
-class JellyfinServer:
-    
 
+class JellyfinServer:
     def __init__(self, server_url, api_key, user_id, ignore_libraries, tmdb_api_key):
         self.server_url = server_url
         self.api_key = api_key
@@ -29,15 +34,19 @@ class JellyfinServer:
 
     def get_show_year(self, base_url, series_id, api_key, user_id):
         year = show_to_year.get(series_id)
-        if year is not None: 
+        if year is not None:
             return year
         try:
             url = f"{base_url}/Items"
             params = {"userId": user_id, "ids": series_id}
-            headers = {"Authorization": f'MediaBrowser Token={api_key}'}
+            headers = {"Authorization": f"MediaBrowser Token={api_key}"}
             response = requests.get(url, params=params, headers=headers, timeout=2)
             if response.status_code == 200:
-                data = response.json().get("Items", [None])[0] # Assuming the first item is the series (which it will be because we ask for just one show)
+                data = response.json().get(
+                    "Items", [None]
+                )[
+                    0
+                ]  # Assuming the first item is the series (which it will be because we ask for just one show)
                 year = data.get("ProductionYear")
                 show_to_year[series_id] = year
                 return year
@@ -47,12 +56,13 @@ class JellyfinServer:
         except Exception as e:
             print(f"[DEBUG] Error fetching show year: {e}")
             return None
-    
-    
+
     def fetch_data(self):
         try:
             res = requests.get(
-                self.server_url, headers={"Authorization": f'MediaBrowser Token={self.api_key}'}, timeout=1
+                self.server_url,
+                headers={"Authorization": f"MediaBrowser Token={self.api_key}"},
+                timeout=1,
             ).json()
             if not res:
                 return None
@@ -82,13 +92,17 @@ class JellyfinServer:
                     season_number = item.get("ParentIndexNumber")
                     episode_number = item.get("IndexNumber")
                     if season_number is not None and episode_number is not None:
-                        title_with_prefix = f"S{season_number:02}E{episode_number:02} - {title}"
+                        title_with_prefix = (
+                            f"S{season_number:02}E{episode_number:02} - {title}"
+                        )
 
                 if GET_SHOW_YEAR and item.get("Type") == "Episode":
-                    year = self.get_show_year(base_url, item_id, self.api_key, self.user_id)
-            if  item.get("Type") == "Movie":
+                    year = self.get_show_year(
+                        base_url, item_id, self.api_key, self.user_id
+                    )
+            if item.get("Type") == "Movie":
                 year = item.get("ProductionYear")
-            if item.get("ArtistItems") and item.get("ArtistItems")[0].get("Id"):   
+            if item.get("ArtistItems") and item.get("ArtistItems")[0].get("Id"):
                 item_id = item.get("ArtistItems")[0].get("Id")
                 artist_name = item.get("AlbumArtist")
 
@@ -101,26 +115,32 @@ class JellyfinServer:
                         parents_resp = requests.get(
                             anc_url,
                             params={"userId": user_id},
-                            headers={"Authorization": f'MediaBrowser Token={self.api_key}'},
+                            headers={
+                                "Authorization": f"MediaBrowser Token={self.api_key}"
+                            },
                             timeout=9,
                         )
 
                         if parents_resp.status_code != 200:
-                            print(f"[DEBUG] Ancestor Check Failed: {parents_resp.status_code}")
+                            print(
+                                f"[DEBUG] Ancestor Check Failed: {parents_resp.status_code}"
+                            )
                             return None
                         folder_names = [p.get("Name") for p in parents_resp.json()]
-                        set_library_cache_key(item_id, folder_names)     
+                        set_library_cache_key(item_id, folder_names)
                     except Exception as e:
                         print(f"[DEBUG] Blacklist Error: {e}")
                         return None
-                blocked = next((n for n in folder_names if n in self.ignore_libraries), None)
+                blocked = next(
+                    (n for n in folder_names if n in self.ignore_libraries), None
+                )
                 if blocked:
                     print(f"[BLOCKED] Hidden Library Found: {blocked}")
                     return None
 
             prog = session["PlayState"].get("PositionTicks", 0) / 10000000
             dur = item.get("RunTimeTicks", 0) / 10000000
-            if not GET_SHOW_YEAR or item.get("Type") == 'Audio':
+            if not GET_SHOW_YEAR or item.get("Type") == "Audio":
                 year = item.get("ProductionYear")
             series = item.get("SeriesName")
             year_text = (f"({year})" if series else f"{year}") if year else ""
@@ -132,8 +152,6 @@ class JellyfinServer:
             name = title + " • " + artist_name
             if SHOW_TITLE_IN_TOP and item.get("SeriesName"):
                 name = item.get("SeriesName")
-
-
 
             # Logic to get client icon in the little area in discord activity details
             client = session.get("Client")
@@ -175,7 +193,7 @@ class JellyfinServer:
             return {
                 "type": discord_type,
                 "status": status,
-                "details":title_with_prefix,
+                "details": title_with_prefix,
                 "state": state_text,
                 "start": int((time.time() - prog) * 1000),
                 "end": int((time.time() - prog + dur) * 1000),
@@ -190,7 +208,7 @@ class JellyfinServer:
                 "client_image": small_icon,
                 "client": client,
                 "artist": artist_name,
-                "name": name ,
+                "name": name,
                 "links": self.get_media_links(item),
             }
         except Exception as e:
@@ -198,17 +216,23 @@ class JellyfinServer:
             return None
 
     def get_media_links(self, item):
-        provider_ids = {k.lower(): v for k, v in (item.get("ProviderIds") or {}).items()}
+        provider_ids = {
+            k.lower(): v for k, v in (item.get("ProviderIds") or {}).items()
+        }
         if item.get("Type") == "Audio":
-            return media_links(media_link("musicbrainz_release", provider_ids.get("musicbrainzalbum")))
+            return media_links(
+                media_link("musicbrainz_release", provider_ids.get("musicbrainzalbum"))
+            )
         return media_links(
             media_link("imdb", provider_ids.get("imdb")),
-            media_link("tmdb_movie", provider_ids.get("tmdb")) if item.get("Type") == "Movie" else None,
+            media_link("tmdb_movie", provider_ids.get("tmdb"))
+            if item.get("Type") == "Movie"
+            else None,
         )
 
-    def get_jellyfin_cover(self,base_url, item_id, title, year, item_type):
+    def get_jellyfin_cover(self, base_url, item_id, title, year, item_type):
         cache_key = f"jellyfin_{item_id}"
-        
+
         poster_cache_key = get_poster_cache_key(cache_key)
         # older versions cached cover urls containing the api key, don't reuse those
         if poster_cache_key and "api_key=" not in poster_cache_key:
@@ -228,12 +252,8 @@ class JellyfinServer:
             print(f"[Jellyfin Cover] Error: {e}")
         return self.get_tmdb_poster(title, year, item_type)
 
-
-    
-
-    
     # TMDB / iTunes Cover Helpers
-    def get_tmdb_poster(self,title, year, type="movie"):
+    def get_tmdb_poster(self, title, year, type="movie"):
         cache_key = f"tmdb_{title}_{year}"
         key = get_poster_cache_key(cache_key)
         if key:
@@ -250,6 +270,6 @@ class JellyfinServer:
                 img = f"https://images.weserv.nl/?url=https://image.tmdb.org/t/p/w500{path}&w=500&h=500&fit=cover"
                 set_poster_cache_key(cache_key, img)
                 return img
-        except:
-            pass
+        except Exception as e:
+            print(f"[TMDB Poster] Failed to fetch poster for {title}: {e}")
         return "https://cdn-icons-png.flaticon.com/512/2699/2699194.png"

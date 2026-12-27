@@ -1,3 +1,4 @@
+import contextlib
 import os
 import sys
 import threading
@@ -31,12 +32,10 @@ class DiscordRPCHandler:
         }
         try:
             self.rpc.update(payload_override=payload)
-        except:
+        except Exception:
             if self.rpc:
-                try:
+                with contextlib.suppress(Exception):
                     self.rpc.close()
-                except:
-                    pass
         sys.exit(0)
 
     def is_connected(self):
@@ -44,10 +43,8 @@ class DiscordRPCHandler:
 
     def disconnect(self):
         if self.rpc:
-            try:
+            with contextlib.suppress(Exception):
                 self.rpc.close()
-            except:
-                pass
             self.rpc = None
 
     def update_presence(self, activity):

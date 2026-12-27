@@ -7,7 +7,7 @@ import sys
 import uuid
 
 # default client properties
-CLIENT_BUILD_NUMBER = None   # should only affect experimental features availability
+CLIENT_BUILD_NUMBER = None  # should only affect experimental features availability
 CLIENT_VERSION = "0.0.115"
 USER_AGENT_WEB = "Mozilla/5.0 (%OS; rv:145.0) Gecko/20100101 Firefox/145.0"
 USER_AGENT_DESKTOP = f"Mozilla/5.0 (%OS) AppleWebKit/537.36 (KHTML, like Gecko) discord/{CLIENT_VERSION} Chrome/138.0.7204.251 Electron/37.6.0 Safari/537.36"
@@ -48,7 +48,7 @@ def get_default_properties():
     elif sys.platform == "darwin":
         output = subprocess.check_output(["sw_vers"], text=True)
         os_version = output.split("\n")[1].split(":\t")[1]
-        arch = "arm64"   # guessing
+        arch = "arm64"  # guessing
     else:
         os_version = ""
 
@@ -72,7 +72,11 @@ def get_default_properties():
         "client_heartbeat_session_id": str(uuid.uuid4()),
     }
     if sys.platform == "linux":
-        data["window_manager"] = os.environ.get("XDG_CURRENT_DESKTOP", "unknown") + "," + os.environ.get("GDMSESSION", "unknown")
+        data["window_manager"] = (
+            os.environ.get("XDG_CURRENT_DESKTOP", "unknown")
+            + ","
+            + os.environ.get("GDMSESSION", "unknown")
+        )
 
     user_agent = adjust_user_agent_os(USER_AGENT_DESKTOP, sys.platform, os_version)
     data = add_client_version(data, user_agent)
@@ -90,10 +94,12 @@ def generate_launch_signature():
 def add_for_gateway(data):
     """Add extra data for gateway"""
     gateway_data = data.copy()
-    gateway_data.update({
-        "client_app_state": "unfocused",
-        "is_fast_connect": False,
-    })
+    gateway_data.update(
+        {
+            "client_app_state": "unfocused",
+            "is_fast_connect": False,
+        }
+    )
     return gateway_data
 
 
@@ -158,4 +164,6 @@ def adjust_user_agent_os(user_agent, platform, ver):
 
 def encode_properties(data):
     """Encode properties dict into base64 string"""
-    return base64.b64encode(json.dumps(data, separators=(",", ":")).encode("utf-8")).decode("utf-8")
+    return base64.b64encode(
+        json.dumps(data, separators=(",", ":")).encode("utf-8")
+    ).decode("utf-8")
