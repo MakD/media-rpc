@@ -11,8 +11,11 @@ from discord_connection.gateway import Gateway
 mp_url_cache = {}
 
 
-class DiscordGatewayHandler:
+class DiscordGatewayError(Exception):
+    """The gateway reported an error while connecting; retried by setup_gateway."""
 
+
+class DiscordGatewayHandler:
     def __init__(self, token, client_id):
         print("Connecting via Gateway...")
         self.gateway = self.setup_gateway(token)
@@ -34,7 +37,7 @@ class DiscordGatewayHandler:
                     if gw.auth_failed:
                         raise DiscordAuthError("Discord rejected DISCORD_TOKEN")
                     if gw.error:
-                        raise Exception(gw.error)
+                        raise DiscordGatewayError(gw.error)
                     time.sleep(0.2)
                 print("Connected to Discord!")
                 return gw
@@ -53,7 +56,9 @@ class DiscordGatewayHandler:
 
     def is_connected(self):
         if self.gateway and self.gateway.auth_failed:
-            raise DiscordAuthError("Discord rejected DISCORD_TOKEN, it has probably expired. Get a new one and restart.")
+            raise DiscordAuthError(
+                "Discord rejected DISCORD_TOKEN, it has probably expired. Get a new one and restart."
+            )
         return self.gateway and self.gateway.get_state() == 1
 
     def disconnect(self):
@@ -78,7 +83,8 @@ class DiscordGatewayHandler:
                     return
             print("No activity to update, and gateway is not connected.")
             return
-        if not (self.gateway and self.gateway.get_state() == 1): return
+        if not (self.gateway and self.gateway.get_state() == 1):
+            return
         small_image = activity["assets"].get("small_image")
         if small_image and small_image.startswith("http"):
             activity["assets"]["small_image"] = self.resolve_mp_url(small_image)
@@ -89,11 +95,12 @@ class DiscordGatewayHandler:
         if buttons:
             # the gateway takes the button labels and urls separately, and buttons need an application
             activity["buttons"] = [button["label"] for button in buttons]
-            activity["metadata"] = {"button_urls": [button["url"] for button in buttons]}
+            activity["metadata"] = {
+                "button_urls": [button["url"] for button in buttons]
+            }
             activity["application_id"] = self.client_id
         if self.gateway and self.gateway.get_state() == 1:
             try:
-
                 self.gateway.update_presence(
                     "idle",
                     activities=[activity],

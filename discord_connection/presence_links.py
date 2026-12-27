@@ -20,7 +20,11 @@ def is_safe_url(url, max_length):
         parts = urlsplit(url)
     except ValueError:
         return False
-    return parts.scheme in ("http", "https") and bool(parts.hostname) and "@" not in parts.netloc
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and "@" not in parts.netloc
+    )
 
 
 def make_button(label, url):
@@ -65,7 +69,9 @@ def add_links(activity, links):
             button = make_button(link.get("label"), link.get("url"))
             if button:
                 media_buttons.append(button)
-        if media_buttons and is_safe_url(media_buttons[0]["url"], MAX_DETAILS_URL_LENGTH):
+        if media_buttons and is_safe_url(
+            media_buttons[0]["url"], MAX_DETAILS_URL_LENGTH
+        ):
             activity["details_url"] = media_buttons[0]["url"]
 
     buttons = (CUSTOM_BUTTONS + media_buttons)[:MAX_BUTTONS]

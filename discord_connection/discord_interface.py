@@ -29,9 +29,7 @@ class DiscordHandler:
     def discord_connector_startup_check(self):
         if not self.DISCORD_CLIENT_ID:
             print("missing DISCORD_CLIENT_ID in .env")
-            raise OSError(
-                "Missing required environment variable: DISCORD_CLIENT_ID"
-            )
+            raise OSError("Missing required environment variable: DISCORD_CLIENT_ID")
         if self.USE_GATEWAY and not self.DISCORD_TOKEN:
             print("missing DISCORD_TOKEN in .env for gateway mode")
             raise OSError(
